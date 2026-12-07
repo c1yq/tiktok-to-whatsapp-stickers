@@ -1,0 +1,17 @@
+# Python environments & caches
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# Personal browser profile, login cookies, and local captures (NEVER commit)
+data/
+output/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
