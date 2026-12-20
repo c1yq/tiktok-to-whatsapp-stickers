@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import urlparse
 
+from backend.browser_utils import launch_persistent_browser
 from backend.converter import inspect_media
 
 TIKTOK_MESSAGES_URL = "https://www.tiktok.com/messages"
@@ -343,11 +344,10 @@ class TikTokCollector:
         self.capture_dir.mkdir(parents=True, exist_ok=True)
 
         self._playwright = await async_playwright().start()
-        self._context = await self._playwright.chromium.launch_persistent_context(
-            user_data_dir=str(self.profile_dir),
-            headless=False,
+        self._context = await launch_persistent_browser(
+            self._playwright,
+            profile_dir=self.profile_dir,
             viewport={"width": 1280, "height": 860},
-            args=["--disable-blink-features=AutomationControlled"],
         )
         self._running = True
         self._context.on("close", self._on_context_closed)

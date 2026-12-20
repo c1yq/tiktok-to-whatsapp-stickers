@@ -29,13 +29,18 @@ A fast, minimal local web app that automatically scans your TikTok Messages chat
 
 ## Quick Start
 
-### Prerequisites
-- **Python 3.10+** installed and on your `PATH`.
+### Option 1: Single Windows Executable (Easiest — No Python Required)
+1. Download **`TikTokToWhatsAppStickers.exe`** from [GitHub Releases](https://github.com/c1yq/tiktok-to-whatsapp-stickers/releases).
+2. Double-click it — it opens automatically in your browser at `http://127.0.0.1:8765` and uses your existing Chrome or Microsoft Edge (no extra installs needed).
 
-### Windows
-Double-click `start.bat` (first run automatically creates `venv/`, installs dependencies, and downloads Chromium for Playwright).
+*(To build the `.exe` yourself locally on Windows, just double-click `build_exe.bat` — it outputs `dist\TikTokToWhatsAppStickers.exe`.)*
 
-### macOS / Linux
+### Option 2: Run from Source (Windows / macOS / Linux)
+Requires **Python 3.10+** on your `PATH`.
+
+**Windows:** double-click `start.bat`.
+
+**macOS / Linux:**
 ```bash
 chmod +x start.sh
 ./start.sh

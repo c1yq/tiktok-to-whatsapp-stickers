@@ -9,6 +9,8 @@ from typing import Any, Awaitable, Callable, Optional
 
 import httpx
 
+from backend.browser_utils import launch_persistent_browser
+
 WHATSAPP_WEB_URL = "https://web.whatsapp.com"
 
 WA_JS_URLS = (
@@ -348,12 +350,11 @@ class WhatsAppSyncer:
 
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         self._playwright = await async_playwright().start()
-        self._context = await self._playwright.chromium.launch_persistent_context(
-            user_data_dir=str(self.profile_dir),
-            headless=False,
-            bypass_csp=True,
+        self._context = await launch_persistent_browser(
+            self._playwright,
+            profile_dir=self.profile_dir,
             viewport={"width": 1240, "height": 840},
-            args=["--disable-blink-features=AutomationControlled"],
+            bypass_csp=True,
         )
         self._running = True
         self._authenticated = False

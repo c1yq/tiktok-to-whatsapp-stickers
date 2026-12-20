@@ -30,10 +30,22 @@ from backend.converter import (
 from backend.tiktok_collector import TikTokCollector
 from backend.whatsapp_sync import WhatsAppSyncer
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 FRONTEND_DIR = BASE_DIR / "frontend"
 
-DATA_DIR = Path(os.environ.get("TIKTOK_STICKER_DATA_DIR", str(BASE_DIR / "data")))
+
+def _default_data_dir() -> Path:
+    if IS_FROZEN:
+        if sys.platform.startswith("win"):
+            base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+        else:
+            base = Path.home() / ".local" / "share"
+        return base / "TikTokToWhatsAppStickers"
+    return Path(__file__).resolve().parent.parent / "data"
+
+
+DATA_DIR = Path(os.environ.get("TIKTOK_STICKER_DATA_DIR", str(_default_data_dir())))
 CAPTURE_DIR = DATA_DIR / "captured"
 PROFILE_DIR = DATA_DIR / "browser_profile"
 WA_PROFILE_DIR = DATA_DIR / "whatsapp_profile"
