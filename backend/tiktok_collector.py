@@ -67,6 +67,7 @@ ALLOWED_CONTENT_TYPES = {
 
 OnStickerCallback = Callable[[dict[str, Any]], Awaitable[None]]
 OnScrollProgressCallback = Callable[[dict[str, Any]], Awaitable[None]]
+OnBrowserStatusCallback = Callable[[bool], Awaitable[None]]
 
 
 def _guess_extension(url: str, content_type: str = "") -> str:
@@ -286,17 +287,19 @@ class TikTokCollector:
         capture_dir: Path,
         on_sticker: Optional[OnStickerCallback] = None,
         on_scroll_progress: Optional[OnScrollProgressCallback] = None,
+        on_status: Optional[OnBrowserStatusCallback] = None,
     ) -> None:
         self.profile_dir = profile_dir
         self.capture_dir = capture_dir
         self.on_sticker = on_sticker
         self.on_scroll_progress = on_scroll_progress
+        self.on_status = on_status
 
         self._playwright = None
         self._context = None
         self._page = None
         self._running = False
-        self._seen_hashes: set[str] = set()
+        self._seen_ids: set[str] = set()
         self._seen_urls: set[str] = set()
         self._lock = asyncio.Lock()
         self._download_sem = asyncio.Semaphore(12)
@@ -317,8 +320,12 @@ class TikTokCollector:
     def autoscroll_mode(self) -> Optional[str]:
         return self._autoscroll_mode if self.is_autoscrolling else None
 
+    def seed_known_ids(self, ids: set[str]) -> None:
+        """Seed deduplication set from persisted stickers so restarts never overwrite state."""
+        self._seen_ids.update(ids)
+
     def reset_dedup(self) -> None:
-        self._seen_hashes.clear()
+        self._seen_ids.clear()
         self._seen_urls.clear()
 
     async def launch(self, url: str = TIKTOK_MESSAGES_URL) -> None:
@@ -357,6 +364,8 @@ class TikTokCollector:
         self._autoscroll_stop.set()
         self._context = None
         self._page = None
+        if self.on_status:
+            asyncio.create_task(self.on_status(False))
 
     def _attach_page_listeners(self, page: Any) -> None:
         page.on("response", lambda resp: asyncio.create_task(self._handle_response(resp)))
@@ -390,13 +399,13 @@ class TikTokCollector:
             return None
 
         digest = hashlib.sha256(raw_bytes).hexdigest()
+        short_id = digest[:12]
         async with self._lock:
-            if digest in self._seen_hashes:
+            if short_id in self._seen_ids:
                 return None
-            self._seen_hashes.add(digest)
+            self._seen_ids.add(short_id)
 
         ext = _guess_extension(url, content_type)
-        short_id = digest[:12]
         safe_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", name_hint).strip("_")
         stem = f"{safe_name}_{short_id}" if safe_name else f"tiktok_{short_id}"
         dest = self.capture_dir / f"{stem}{ext}"
@@ -587,11 +596,15 @@ class TikTokCollector:
         mode: str,
         bg_downloads: set[asyncio.Task],
         prefix: str = "",
-    ) -> int:
-        """Fast-scroll the active TikTok chat pane upward until the top of history."""
+    ) -> tuple[int, bool]:
+        """Fast-scroll the active TikTok chat pane upward until the top of history.
+
+        Returns (steps_taken, found_chat_pane).
+        """
         step = 0
         stagnant_at_top = 0
         last_height = -1
+        found_any = False
 
         while not self._autoscroll_stop.is_set() and self.is_running:
             page = self._active_page()
@@ -604,10 +617,9 @@ class TikTokCollector:
                 break
 
             if not res or not res.get("found"):
-                if not prefix:
-                    await self._emit_scroll(False, mode, step, "Open a chat in TikTok Messages first!")
-                return step
+                return step, found_any
 
+            found_any = True
             step += 1
 
             for u in res.get("urls") or []:
@@ -643,25 +655,27 @@ class TikTokCollector:
                         True,
                         mode,
                         step,
-                        f"{prefix}Fast-scrolling chat... (step {step})",
+                        f"{prefix}Scrolling chat... (step {step})",
                     )
                 await asyncio.sleep(0.10)
 
-        return step
+        return step, found_any
 
     async def _auto_scroll_single_chat_loop(self) -> None:
         bg_downloads: set[asyncio.Task] = set()
-        await self._emit_scroll(True, "chat", 0, "Fast-scrolling current chat...")
+        await self._emit_scroll(True, "chat", 0, "Scrolling current chat...")
         try:
-            steps = await self._scroll_current_chat("chat", bg_downloads)
+            steps, found = await self._scroll_current_chat("chat", bg_downloads)
             if bg_downloads:
                 await self._emit_scroll(True, "chat", steps, f"Finishing {len(bg_downloads)} downloads...")
                 await asyncio.wait(bg_downloads, timeout=8.0)
-            done_msg = (
-                "Auto-scroll stopped."
-                if self._autoscroll_stop.is_set()
-                else f"Finished scrolling chat! ({steps} steps)"
-            )
+
+            if not found:
+                done_msg = "Open a chat in TikTok Messages first, then try again."
+            elif self._autoscroll_stop.is_set():
+                done_msg = "Auto-scroll stopped."
+            else:
+                done_msg = f"Finished scrolling chat ({steps} steps)."
             await self._emit_scroll(False, "chat", steps, done_msg)
         finally:
             self._autoscroll_mode = None
@@ -689,18 +703,20 @@ class TikTokCollector:
                 await self._emit_scroll(True, "all_chats", total_steps, f"{prefix}Opening chat...")
                 await asyncio.sleep(0.7)
 
-                total_steps += await self._scroll_current_chat("all_chats", bg_downloads, prefix=prefix)
+                steps, _ = await self._scroll_current_chat("all_chats", bg_downloads, prefix=prefix)
+                total_steps += steps
                 chat_idx += 1
 
             if bg_downloads:
                 await self._emit_scroll(True, "all_chats", total_steps, f"Finishing {len(bg_downloads)} downloads...")
                 await asyncio.wait(bg_downloads, timeout=10.0)
 
-            done_msg = (
-                "Scan stopped."
-                if self._autoscroll_stop.is_set()
-                else f"Finished scanning {chat_idx} chat(s)!"
-            )
+            if chat_idx == 0:
+                done_msg = "No chats found in sidebar. Make sure you are on TikTok Messages."
+            elif self._autoscroll_stop.is_set():
+                done_msg = "Scan stopped."
+            else:
+                done_msg = f"Finished scanning {chat_idx} chat(s)."
             await self._emit_scroll(False, "all_chats", total_steps, done_msg)
         finally:
             self._autoscroll_mode = None

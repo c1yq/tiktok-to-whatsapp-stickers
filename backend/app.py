@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -70,11 +71,13 @@ class AppState:
         self.packs: list[dict[str, Any]] = []
         self.subscribers: set[asyncio.Queue] = set()
         self.converting: bool = False
+        self._state_lock = threading.Lock()
         self.collector = TikTokCollector(
             profile_dir=PROFILE_DIR,
             capture_dir=CAPTURE_DIR,
             on_sticker=self.on_sticker_captured,
             on_scroll_progress=self.on_scroll_progress,
+            on_status=self.on_tiktok_status,
         )
         self.whatsapp = WhatsAppSyncer(
             profile_dir=WA_PROFILE_DIR,
@@ -84,6 +87,7 @@ class AppState:
         )
         self._load_state()
         self._load_existing_packs()
+        self.collector.seed_known_ids(set(self.stickers.keys()))
 
     def _load_state(self) -> None:
         if not STATE_FILE.exists():
@@ -92,8 +96,19 @@ class AppState:
             saved = json.loads(STATE_FILE.read_text(encoding="utf-8"))
             for item in saved:
                 raw_path = Path(item.get("raw_path", ""))
-                if raw_path.exists():
-                    self.stickers[item["id"]] = item
+                if not raw_path.exists():
+                    continue
+                # Reset status if converted output was manually removed from Downloads
+                if item.get("status") == "done":
+                    wp = Path(item.get("whatsapp_webp_path", ""))
+                    if not wp.exists():
+                        item["status"] = "captured"
+                        item.pop("whatsapp_webp_path", None)
+                        item.pop("whatsapp_webp_name", None)
+                        item.pop("whatsapp_webp_bytes", None)
+                elif item.get("status") == "converting":
+                    item["status"] = "captured"
+                self.stickers[item["id"]] = item
         except Exception:
             self.stickers = {}
 
@@ -112,13 +127,16 @@ class AppState:
             )
 
     def _save_state(self) -> None:
-        try:
-            STATE_FILE.write_text(
-                json.dumps(list(self.stickers.values()), indent=2),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+        with self._state_lock:
+            try:
+                tmp = STATE_FILE.with_suffix(".json.tmp")
+                tmp.write_text(
+                    json.dumps(list(self.stickers.values()), indent=2),
+                    encoding="utf-8",
+                )
+                os.replace(tmp, STATE_FILE)
+            except Exception:
+                pass
 
     async def broadcast(self, event_type: str, payload: Any) -> None:
         msg = {"type": event_type, "data": payload}
@@ -132,9 +150,14 @@ class AppState:
             self.subscribers.discard(q)
 
     async def on_sticker_captured(self, record: dict[str, Any]) -> None:
+        if record["id"] in self.stickers:
+            return
         self.stickers[record["id"]] = record
         self._save_state()
         await self.broadcast("sticker_added", record)
+
+    async def on_tiktok_status(self, running: bool) -> None:
+        await self.broadcast("browser_status", {"running": running})
 
     async def on_scroll_progress(self, payload: dict[str, Any]) -> None:
         payload["captured"] = len(self.stickers)
@@ -378,6 +401,7 @@ async def delete_sticker(sticker_id: str) -> dict[str, Any]:
         p = rec.get(key)
         if p:
             Path(p).unlink(missing_ok=True)
+    state.collector._seen_ids.discard(sticker_id)
     state._save_state()
     await state.broadcast("sticker_deleted", {"id": sticker_id})
     return {"ok": True}

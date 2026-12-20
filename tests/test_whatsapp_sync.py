@@ -61,6 +61,9 @@ class _FakeLocator:
     async def scroll_into_view_if_needed(self, timeout: int = 3000) -> None:
         return None
 
+    async def hover(self, timeout: int = 2000) -> None:
+        return None
+
     async def click(self, button: str = "left", timeout: int = 3000) -> None:
         return None
 

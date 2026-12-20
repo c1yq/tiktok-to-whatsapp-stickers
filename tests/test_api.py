@@ -104,3 +104,11 @@ def test_full_upload_convert_and_zip_export(tmp_path: Path, monkeypatch) -> None
         wstop = client.post("/api/whatsapp/sync/stop")
         assert wstop.status_code == 200
         assert wstop.json()["ok"] is True
+
+        # Verify state recovery if a converted file is deleted externally before restart
+        first_webp = Path(listed[0]["whatsapp_webp_path"])
+        first_webp.unlink()
+        app_module = importlib.reload(app_module)
+        recovered = app_module.state.stickers[listed[0]["id"]]
+        assert recovered["status"] == "captured"
+        assert listed[0]["id"] in app_module.state.collector._seen_ids

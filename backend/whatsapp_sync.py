@@ -83,18 +83,26 @@ async () => {
     if (!window.WPP) return { ok: false, error: 'WPP not injected' };
     if (!window.WPP.isReady) {
         await new Promise((resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error('Timed out waiting for WPP.webpack')), 20000);
-            window.WPP.webpack.onReady(() => {
-                clearTimeout(timer);
-                resolve();
-            });
+            const timer = setTimeout(() => reject(new Error('Timed out waiting for WhatsApp Web')), 20000);
+            const done = () => { clearTimeout(timer); resolve(); };
+            if (window.WPP.webpack && typeof window.WPP.webpack.onReady === 'function') {
+                window.WPP.webpack.onReady(done);
+            } else if (typeof window.WPP.onReady === 'function') {
+                window.WPP.onReady(done);
+            } else {
+                done();
+            }
         });
     }
     let me = null;
     try {
-        if (window.WPP.user && window.WPP.user.getMaybeMeUser) {
+        if (window.WPP.user && typeof window.WPP.user.getMaybeMePnUser === 'function') {
+            me = window.WPP.user.getMaybeMePnUser();
+        }
+        if (!me && window.WPP.user && typeof window.WPP.user.getMaybeMeUser === 'function') {
             me = window.WPP.user.getMaybeMeUser();
-        } else if (window.WPP.conn && window.WPP.conn.getMyUserId) {
+        }
+        if (!me && window.WPP.conn && typeof window.WPP.conn.getMyUserId === 'function') {
             me = window.WPP.conn.getMyUserId();
         }
     } catch (_) {}
@@ -431,17 +439,17 @@ class WhatsAppSyncer:
         return str(ready["selfJid"])
 
     async def _favorite_via_ui(self, page: Any, msg_id: str) -> bool:
-        """Layer 2 fallback: right-click the sent sticker in chat and click Add to favorites."""
+        """Layer 2 fallback: open the sticker menu (right-click or hover chevron) and favorite it."""
         try:
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(0.35)
             target = None
             if msg_id:
-                loc = page.locator(f'[data-id="{msg_id}"]')
+                safe_id = msg_id.replace("\\", "\\\\").replace('"', '\\"')
+                loc = page.locator(f'[data-id="{safe_id}"]')
                 if await loc.count() > 0:
                     target = loc.first
 
             if target is None:
-                # Fallback to the latest outgoing sticker in the open chat
                 stickers = page.locator('#main img[src^="blob:"], #main [data-testid="sticker"]')
                 cnt = await stickers.count()
                 if cnt > 0:
@@ -451,7 +459,8 @@ class WhatsAppSyncer:
                 return False
 
             await target.scroll_into_view_if_needed(timeout=3000)
-            # Right-click the sticker image/element inside the message bubble to open its menu
+
+            # Attempt A: Right-click the sticker image/canvas
             inner_img = target.locator("img, canvas").first
             if await inner_img.count() > 0:
                 await inner_img.click(button="right", timeout=3000)
@@ -465,8 +474,24 @@ class WhatsAppSyncer:
             if clicked and clicked.get("ok"):
                 return True
 
-            # Close menu cleanly if nothing matched
             await page.keyboard.press("Escape")
+
+            # Attempt B: Hover message bubble and click its dropdown chevron menu
+            await target.hover(timeout=2000)
+            await asyncio.sleep(0.15)
+            chevron = target.locator(
+                '[data-icon="down-context"], [data-icon="ic-chevron-down-menu"], [data-testid="down-caret"]'
+            ).first
+            if await chevron.count() > 0:
+                await chevron.click(timeout=2000)
+                await asyncio.sleep(0.25)
+                clicked = await page.evaluate(
+                    _CLICK_FAVORITE_MENU_ITEM_JS, list(FAVORITE_LABEL_KEYWORDS)
+                )
+                if clicked and clicked.get("ok"):
+                    return True
+                await page.keyboard.press("Escape")
+
             return False
         except Exception:
             try:
@@ -549,12 +574,14 @@ class WhatsAppSyncer:
         failed = 0
 
         try:
+            if not self._page:
+                return
             # Open "Message Yourself" chat so stickers render immediately (needed for UI fallback & visual feedback)
             await self._page.evaluate(_OPEN_SELF_CHAT_JS, self_jid)
             await asyncio.sleep(0.5)
 
             for idx, rec in enumerate(pending, start=1):
-                if self._stop_event.is_set() or not self.is_running:
+                if self._stop_event.is_set() or not self.is_running or self._page is None:
                     break
 
                 webp_path = Path(rec["whatsapp_webp_path"])
@@ -562,6 +589,7 @@ class WhatsAppSyncer:
                     res = await self.send_and_favorite_one(self_jid, webp_path, self._page)
                     rec["wa_synced"] = True
                     rec["wa_favorited"] = bool(res.get("favorited"))
+                    rec.pop("wa_error", None)
                     synced += 1
                     if rec["wa_favorited"]:
                         favorited += 1

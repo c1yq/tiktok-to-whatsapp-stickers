@@ -232,7 +232,7 @@ def _extract_pillow_frames(path: Path) -> tuple[list[Image.Image], list[int]]:
             dur = max(20, min(dur, 1000))
             if total_ms + dur > MAX_ANIMATED_DURATION_MS and len(frames) > 0:
                 break
-            frames.append(_fit_to_square_canvas(frame.copy(), WHATSAPP_SIZE))
+            frames.append(_fit_to_square_canvas(frame.convert("RGBA"), WHATSAPP_SIZE))
             durations.append(dur)
             total_ms += dur
     if not frames:
@@ -346,7 +346,10 @@ def _convert_video_to_whatsapp(
         if not frame_files:
             raise ValueError(f"FFmpeg extracted 0 frames from {input_path}")
 
-        frames = [Image.open(p).convert("RGBA") for p in frame_files]
+        frames: list[Image.Image] = []
+        for frame_path in frame_files:
+            with Image.open(frame_path) as im:
+                frames.append(im.convert("RGBA"))
         durations = [int(round(1000 / base_fps))] * len(frames)
         return _encode_animated_webp(frames, durations, webp_out, exif_bytes)
 

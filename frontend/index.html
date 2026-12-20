@@ -8,7 +8,7 @@
 </head>
 <body>
   <div class="drop-overlay hidden" id="dropOverlay">
-    <div class="drop-overlay-inner">Drop stickers or ZIP to add</div>
+    <div class="drop-overlay-inner">Drop stickers or ZIP anywhere to add</div>
   </div>
 
   <div class="shell">
@@ -24,72 +24,92 @@
           <span id="waPillText">WhatsApp</span>
         </span>
       </div>
-      <div class="header-actions">
-        <button id="btnHowTo" class="btn-link">How it works</button>
-      </div>
+      <button id="btnHowTo" class="btn-link">How it works</button>
     </header>
 
-    <section class="controls">
-      <div class="controls-row">
+    <section class="workflow">
+      <div class="step-card" id="step1Card">
+        <div class="step-head">
+          <span class="step-num" id="step1Num">1</span>
+          <div>
+            <h2>Collect Stickers</h2>
+            <p class="step-desc">Grab from TikTok chats or drop local files</p>
+          </div>
+        </div>
         <div class="btn-group">
           <button id="btnLaunch" class="btn btn-white">Connect TikTok</button>
-          <button id="btnAutoChat" class="btn btn-subtle" disabled title="Auto-scroll upward through the currently open chat">Auto-Scroll Chat</button>
+          <button id="btnAutoChat" class="btn btn-subtle" disabled title="Auto-scroll upward through the currently open TikTok chat">Auto-Scroll Chat</button>
           <button id="btnAutoAll" class="btn btn-subtle" disabled title="Auto-scroll every chat in the left sidebar">Scan All Chats</button>
           <button id="btnStopScroll" class="btn btn-danger hidden">Stop</button>
-          <button id="btnClose" class="btn btn-ghost hidden">Close TikTok</button>
+          <input type="file" id="fileInput" multiple accept=".webp,.gif,.png,.jpg,.jpeg,.mp4,.webm,.mov,.zip" hidden />
+          <button id="btnUpload" class="btn btn-ghost">Upload</button>
+          <button id="btnClose" class="btn btn-ghost hidden">Close</button>
+        </div>
+      </div>
+
+      <div class="step-divider"></div>
+
+      <div class="step-card" id="step2Card">
+        <div class="step-head">
+          <span class="step-num" id="step2Num">2</span>
+          <div>
+            <h2>Send to WhatsApp</h2>
+            <p class="step-desc">Auto-sync to WhatsApp Favorites on PC &amp; phone</p>
+          </div>
         </div>
         <div class="btn-group">
           <button id="btnWaLaunch" class="btn btn-subtle">Connect WhatsApp</button>
-          <button id="btnWaClose" class="btn btn-ghost hidden">Close WA</button>
-          <input type="file" id="fileInput" multiple accept=".webp,.gif,.png,.jpg,.jpeg,.mp4,.webm,.mov,.zip" hidden />
-          <button id="btnUpload" class="btn btn-ghost">Upload</button>
+          <button id="btnWaSync" class="btn btn-accent" disabled title="Convert and automatically add every sticker to your WhatsApp Favorites">Sync to Favorites</button>
+          <button id="btnWaStop" class="btn btn-danger hidden">Stop Sync</button>
+          <button id="btnConvert" class="btn btn-ghost" disabled title="Save converted stickers and .wastickers packs to Downloads without WhatsApp Web">Save Files Only</button>
+          <button id="btnWaClose" class="btn btn-ghost hidden">Close</button>
         </div>
       </div>
 
-      <p class="hint" id="hintText">
-        <strong>1.</strong> Connect TikTok, open a chat, and click <strong>Auto-Scroll Chat</strong> (or <strong>Scan All Chats</strong>).
-        <strong>2.</strong> Click <strong>Connect WhatsApp</strong> (scan QR once), then hit <strong>Sync to WhatsApp Favorites</strong> — every static &amp; animated sticker is added directly to your Favorites on PC &amp; phone.
-      </p>
+      <div class="activity-row" id="activityRow">
+        <p class="next-hint" id="nextHint">Start by clicking <strong>Connect TikTok</strong> (or drop files anywhere on this page).</p>
 
-      <div class="live-bar hidden" id="scrollBanner">
-        <span class="spinner"></span>
-        <span id="scrollBannerText">Scanning...</span>
-      </div>
-
-      <div class="progress-wrap hidden" id="progressWrap">
-        <div class="progress-meta">
-          <span id="progressText">Working...</span>
-          <span id="progressPct">0%</span>
+        <div class="live-bar hidden" id="scrollBanner">
+          <span class="spinner"></span>
+          <span id="scrollBannerText">Scanning...</span>
         </div>
-        <div class="progress-track">
-          <div class="progress-fill" id="progressFill"></div>
+
+        <div class="progress-wrap hidden" id="progressWrap">
+          <div class="progress-meta">
+            <span id="progressText">Working...</span>
+            <span id="progressPct">0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
         </div>
       </div>
     </section>
 
-    <section class="packs hidden" id="packsPanel">
-      <div class="packs-label">Backup Packs</div>
+    <details class="packs hidden" id="packsPanel">
+      <summary class="packs-summary">
+        <span id="packsSummaryText">Backup .wastickers Packs</span>
+        <span class="packs-chevron">▾</span>
+      </summary>
       <div class="packs-list" id="packsList"></div>
-    </section>
+    </details>
 
     <section class="toolbar">
       <div class="tabs" id="filterTabs">
         <button class="tab active" data-filter="all">All <span id="countAll">0</span></button>
         <button class="tab" data-filter="animated">Animated <span id="countAnim">0</span></button>
         <button class="tab" data-filter="static">Static <span id="countStatic">0</span></button>
+        <button class="tab" data-filter="synced">Synced <span id="countSynced">0</span></button>
       </div>
       <div class="toolbar-actions">
-        <button id="btnClear" class="btn btn-ghost" disabled>Clear</button>
-        <button id="btnConvert" class="btn btn-subtle" disabled>Convert Only</button>
-        <button id="btnWaSync" class="btn btn-accent" disabled title="Auto-convert, send to Message Yourself, and add every sticker to WhatsApp Favorites">Sync to WhatsApp Favorites</button>
-        <button id="btnWaStop" class="btn btn-danger hidden">Stop Sync</button>
+        <button id="btnClear" class="btn btn-ghost" disabled>Clear All</button>
       </div>
     </section>
 
     <main class="main">
       <div class="empty" id="emptyState">
         <p class="empty-title">No stickers yet</p>
-        <p class="empty-sub">Connect TikTok to auto-scan chats, or drag and drop files anywhere on this page.</p>
+        <p class="empty-sub">Connect TikTok to scan your chats, or drag &amp; drop WebP, GIF, PNG, MP4, or ZIP files anywhere.</p>
       </div>
       <div class="grid" id="stickerGrid"></div>
     </main>
@@ -98,7 +118,7 @@
   <footer class="footer">
     <div class="footer-inner">
       <div class="footer-path" title="Default save location">
-        <span class="path-label">Saved to</span>
+        <span class="path-label">Downloads</span>
         <code id="outputPath">Downloads/tiktok-to-whatsapp-stickers</code>
       </div>
       <div class="btn-group">
@@ -116,16 +136,16 @@
       </div>
       <div class="modal-body">
         <div class="guide-section">
-          <h3>Automatic PC Sync to WhatsApp Favorites (Recommended)</h3>
-          <ol>
-            <li>Capture stickers from TikTok using <strong>Connect TikTok</strong> → <strong>Auto-Scroll Chat</strong> (or <strong>Scan All Chats</strong>). <em>Tip: TikTok Web on PC doesn't show your Favorites tab, so send any unsent favorite stickers to a chat on the mobile app first.</em></li>
-            <li>Click <strong>Connect WhatsApp</strong> and scan the QR code once in the Chromium window.</li>
-            <li>Click <strong>Sync to WhatsApp Favorites</strong>. Every static and animated sticker is automatically converted, sent to your private <em>Message Yourself</em> chat, and added to your <strong>Favorite Stickers</strong> — syncing straight to your phone with zero phone apps needed.</li>
-          </ol>
+          <h3>Step 1 · Grab TikTok Stickers</h3>
+          <p>Click <strong>Connect TikTok</strong>, open a chat, and press <strong>Auto-Scroll Chat</strong> (or <strong>Scan All Chats</strong>). Because TikTok Web on PC doesn't show your Favorites tab, send any unsent favorite stickers to a chat on the mobile app first to capture them here.</p>
         </div>
         <div class="guide-section">
-          <h3>Manual Pack Backup (.wastickers)</h3>
-          <p>Ready-to-import <code>.wastickers</code> packs are also saved in <code>Downloads/tiktok-to-whatsapp-stickers/whatsapp_packs/</code> if you ever want to import them via <strong>Sticker Maker Studio</strong> (by Tamara Vandaryan on iOS) or <strong>Sticker Maker</strong> on Android.</p>
+          <h3>Step 2 · Sync to WhatsApp Favorites (PC-Only)</h3>
+          <p>Click <strong>Connect WhatsApp</strong> and scan the QR code once. Then click <strong>Sync to Favorites</strong> — every static and animated sticker is automatically converted, sent to your private <em>Message Yourself</em> chat, and added to your <strong>Favorite Stickers</strong>, syncing straight to your phone.</p>
+        </div>
+        <div class="guide-section">
+          <h3>Optional · Manual Pack Backup</h3>
+          <p>Converted <code>.wastickers</code> packs are also saved to <code>Downloads/tiktok-to-whatsapp-stickers/whatsapp_packs/</code> if you ever want to import via <strong>Sticker Maker Studio</strong> (by Tamara Vandaryan on iOS) or <strong>Sticker Maker</strong> on Android.</p>
         </div>
       </div>
     </div>

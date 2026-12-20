@@ -10,13 +10,17 @@ const state = {
   waSyncing: false,
 };
 
+// Incremental DOM card cache so animated stickers never flicker on progress updates
+const cardMap = new Map();
 let renderTimer = null;
+let clearConfirmTimer = null;
+
 function scheduleRender() {
   if (renderTimer) return;
   renderTimer = setTimeout(() => {
     renderTimer = null;
     render();
-  }, 120);
+  }, 100);
 }
 
 const els = {
@@ -24,6 +28,9 @@ const els = {
   browserPillText: document.getElementById("browserPillText"),
   waPill: document.getElementById("waPill"),
   waPillText: document.getElementById("waPillText"),
+  step1Num: document.getElementById("step1Num"),
+  step2Num: document.getElementById("step2Num"),
+  nextHint: document.getElementById("nextHint"),
   btnLaunch: document.getElementById("btnLaunch"),
   btnAutoChat: document.getElementById("btnAutoChat"),
   btnAutoAll: document.getElementById("btnAutoAll"),
@@ -39,11 +46,13 @@ const els = {
   scrollBanner: document.getElementById("scrollBanner"),
   scrollBannerText: document.getElementById("scrollBannerText"),
   packsPanel: document.getElementById("packsPanel"),
+  packsSummaryText: document.getElementById("packsSummaryText"),
   packsList: document.getElementById("packsList"),
   filterTabs: document.getElementById("filterTabs"),
   countAll: document.getElementById("countAll"),
   countAnim: document.getElementById("countAnim"),
   countStatic: document.getElementById("countStatic"),
+  countSynced: document.getElementById("countSynced"),
   btnConvert: document.getElementById("btnConvert"),
   btnClear: document.getElementById("btnClear"),
   progressWrap: document.getElementById("progressWrap"),
@@ -61,12 +70,25 @@ const els = {
   toastContainer: document.getElementById("toastContainer"),
 };
 
+async function apiRequest(url, options = {}) {
+  const res = await fetch(url, options);
+  const text = await res.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch (_) {}
+  if (!res.ok) {
+    throw new Error(data.detail || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
 function toast(msg, kind = "ok") {
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
   el.textContent = msg;
   els.toastContainer.appendChild(el);
-  setTimeout(() => el.remove(), 3800);
+  setTimeout(() => el.remove(), 4000);
 }
 
 function fmtBytes(bytes) {
@@ -82,7 +104,7 @@ function setBrowserState(running) {
   els.browserPillText.textContent = running ? "TikTok Connected" : "TikTok";
   els.btnClose.classList.toggle("hidden", !running);
   if (!running) setAutoScrollState(false, "");
-  syncButtons();
+  updateWorkflowUI();
 }
 
 function setWaState(wa) {
@@ -106,7 +128,7 @@ function setWaState(wa) {
   els.btnWaClose.classList.toggle("hidden", !state.waRunning);
   els.btnWaStop.classList.toggle("hidden", !state.waSyncing);
   els.btnWaSync.classList.toggle("hidden", state.waSyncing);
-  syncButtons();
+  updateWorkflowUI();
 }
 
 function setAutoScrollState(running, message = "") {
@@ -114,19 +136,48 @@ function setAutoScrollState(running, message = "") {
   els.btnStopScroll.classList.toggle("hidden", !running);
   els.scrollBanner.classList.toggle("hidden", !running);
   if (message) els.scrollBannerText.textContent = message;
-  syncButtons();
+  updateWorkflowUI();
 }
 
-function syncButtons() {
+function updateWorkflowUI() {
+  const count = state.stickers.size;
+  const hasStickers = count > 0;
+  const busy = state.converting || state.waSyncing;
+
   const canScroll = state.browserRunning && !state.autoscrolling;
   els.btnAutoChat.disabled = !canScroll;
   els.btnAutoAll.disabled = !canScroll;
-
-  const hasStickers = state.stickers.size > 0;
-  const busy = state.converting || state.waSyncing;
   els.btnConvert.disabled = !hasStickers || busy;
   els.btnClear.disabled = !hasStickers || busy;
   els.btnWaSync.disabled = !hasStickers || !state.waRunning || !state.waAuthenticated || busy;
+
+  // Step completion indicators
+  els.step1Num.textContent = hasStickers ? "✓" : "1";
+  els.step1Num.classList.toggle("done", hasStickers);
+
+  const syncedAll = hasStickers && Array.from(state.stickers.values()).every((s) => s.wa_synced);
+  els.step2Num.textContent = syncedAll ? "✓" : "2";
+  els.step2Num.classList.toggle("done", syncedAll);
+
+  // Contextual next-step guidance
+  if (state.autoscrolling || state.converting || state.waSyncing) {
+    els.nextHint.classList.add("hidden");
+  } else {
+    els.nextHint.classList.remove("hidden");
+    if (!hasStickers && !state.browserRunning) {
+      els.nextHint.innerHTML = "Next: Click <strong>Connect TikTok</strong> (or drag &amp; drop sticker files anywhere on this page).";
+    } else if (!hasStickers && state.browserRunning) {
+      els.nextHint.innerHTML = "Next: Open any chat in TikTok and click <strong>Auto-Scroll Chat</strong> or <strong>Scan All Chats</strong>.";
+    } else if (!state.waRunning) {
+      els.nextHint.innerHTML = `Collected <strong>${count}</strong> sticker(s). Next: Click <strong>Connect WhatsApp</strong> to sync them to your Favorites.`;
+    } else if (!state.waAuthenticated) {
+      els.nextHint.innerHTML = "Next: Scan the QR code in the WhatsApp Web window to link your account.";
+    } else if (!syncedAll) {
+      els.nextHint.innerHTML = "Ready! Click <strong>Sync to Favorites</strong> to send and favorite every sticker automatically.";
+    } else {
+      els.nextHint.innerHTML = "All stickers are synced to your WhatsApp Favorites on PC &amp; phone.";
+    }
+  }
 }
 
 function renderPacks() {
@@ -135,127 +186,218 @@ function renderPacks() {
     return;
   }
   els.packsPanel.classList.remove("hidden");
-  els.packsList.innerHTML = "";
+  els.packsSummaryText.textContent = `Backup .wastickers Packs (${state.packs.length})`;
+  els.packsList.textContent = "";
+
   for (const p of state.packs) {
     const a = document.createElement("a");
     a.className = "pack-chip";
     a.href = `/api/media/pack/${encodeURIComponent(p.filename)}`;
     a.download = p.filename;
-    const countText = p.count ? `${p.count} · ` : "";
-    a.innerHTML = `${p.filename} <span>${countText}${fmtBytes(p.bytes)}</span>`;
+
+    const nameText = document.createTextNode(p.filename + " ");
+    const meta = document.createElement("span");
+    meta.textContent = `${p.count ? `${p.count} · ` : ""}${fmtBytes(p.bytes)}`;
+    a.append(nameText, meta);
     els.packsList.appendChild(a);
   }
+}
+
+function createOrUpdateCard(s) {
+  let entry = cardMap.get(s.id);
+  const previewUrl = s.whatsapp_webp_name
+    ? `/api/media/webp/${encodeURIComponent(s.whatsapp_webp_name)}`
+    : `/api/media/raw/${encodeURIComponent(s.filename)}`;
+  const isVideo = /\.(mp4|webm|mov)$/i.test(s.filename || "") && !s.whatsapp_webp_name;
+
+  if (!entry) {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.dataset.id = s.id;
+
+    const preview = document.createElement("div");
+    preview.className = "card-preview";
+
+    const star = document.createElement("span");
+    star.className = "star-badge hidden";
+    star.textContent = "★";
+
+    const del = document.createElement("button");
+    del.className = "card-del";
+    del.title = "Remove";
+    del.textContent = "×";
+    del.addEventListener("click", () => deleteSticker(s.id));
+
+    const media = document.createElement(isVideo ? "video" : "img");
+    if (isVideo) {
+      media.autoplay = true;
+      media.loop = true;
+      media.muted = true;
+      media.playsInline = true;
+    } else {
+      media.alt = "";
+      media.loading = "lazy";
+    }
+    media.src = previewUrl;
+
+    preview.append(star, del, media);
+
+    const foot = document.createElement("div");
+    foot.className = "card-foot";
+
+    const tag = document.createElement("span");
+    tag.className = "tag";
+
+    const right = document.createElement("span");
+    foot.append(tag, right);
+    card.append(preview, foot);
+
+    entry = { card, preview, star, media, tag, right, url: previewUrl, isVideo };
+    cardMap.set(s.id, entry);
+  }
+
+  // Only swap media element/src if the URL actually changed (prevents GIF/WebP flicker!)
+  if (entry.url !== previewUrl || entry.isVideo !== isVideo) {
+    const nextMedia = document.createElement(isVideo ? "video" : "img");
+    if (isVideo) {
+      nextMedia.autoplay = true;
+      nextMedia.loop = true;
+      nextMedia.muted = true;
+      nextMedia.playsInline = true;
+    } else {
+      nextMedia.alt = "";
+      nextMedia.loading = "lazy";
+    }
+    nextMedia.src = previewUrl;
+    entry.media.replaceWith(nextMedia);
+    entry.media = nextMedia;
+    entry.url = previewUrl;
+    entry.isVideo = isVideo;
+  }
+
+  // Star badge
+  entry.star.classList.toggle("hidden", !s.wa_synced);
+  if (s.wa_synced) {
+    entry.star.title = s.wa_favorited ? "Added to WhatsApp Favorites" : "Sent to WhatsApp";
+  }
+
+  // Type tag
+  entry.tag.textContent = s.is_animated ? "Animated" : "Static";
+  entry.tag.className = `tag${s.is_animated ? " anim" : ""}`;
+
+  // Status / size link
+  entry.right.textContent = "";
+  if (s.status === "done" && s.whatsapp_webp_name) {
+    const link = document.createElement("a");
+    link.className = "size-link";
+    link.href = `/api/media/webp/${encodeURIComponent(s.whatsapp_webp_name)}`;
+    link.download = s.whatsapp_webp_name;
+    link.textContent = `${fmtBytes(s.whatsapp_webp_bytes)} ✓`;
+    entry.right.appendChild(link);
+  } else if (s.status === "converting") {
+    entry.right.textContent = "...";
+  } else if (s.status === "error") {
+    const err = document.createElement("span");
+    err.className = "size-err";
+    err.title = s.error || "Conversion failed";
+    err.textContent = "Error";
+    entry.right.appendChild(err);
+  } else {
+    entry.right.textContent = fmtBytes(s.raw_bytes);
+  }
+
+  return entry.card;
 }
 
 function render() {
   const list = Array.from(state.stickers.values());
   const animCount = list.filter((s) => s.is_animated).length;
   const staticCount = list.length - animCount;
+  const syncedCount = list.filter((s) => s.wa_synced).length;
   const doneCount = list.filter((s) => s.status === "done").length;
 
   els.countAll.textContent = list.length;
   els.countAnim.textContent = animCount;
   els.countStatic.textContent = staticCount;
+  els.countSynced.textContent = syncedCount;
 
   els.btnDownloadZip.classList.toggle("disabled", doneCount === 0);
-  syncButtons();
+  updateWorkflowUI();
   renderPacks();
 
-  const filtered = list.filter((s) => {
-    if (state.filter === "animated") return s.is_animated;
-    if (state.filter === "static") return !s.is_animated;
-    return true;
-  });
+  // Prune removed cards from cache
+  for (const [id, entry] of cardMap.entries()) {
+    if (!state.stickers.has(id)) {
+      entry.card.remove();
+      cardMap.delete(id);
+    }
+  }
 
   els.emptyState.classList.toggle("hidden", list.length > 0);
-  els.stickerGrid.innerHTML = "";
 
-  for (const s of filtered) {
-    const card = document.createElement("div");
-    card.className = "card";
+  const visibleIds = new Set();
+  for (const s of list) {
+    const show =
+      state.filter === "all" ||
+      (state.filter === "animated" && s.is_animated) ||
+      (state.filter === "static" && !s.is_animated) ||
+      (state.filter === "synced" && !!s.wa_synced);
 
-    const isVideo = /\.(mp4|webm|mov)$/i.test(s.filename || "");
-    const previewUrl = s.whatsapp_webp_name
-      ? `/api/media/webp/${encodeURIComponent(s.whatsapp_webp_name)}`
-      : `/api/media/raw/${encodeURIComponent(s.filename)}`;
-
-    const mediaHtml = isVideo && !s.whatsapp_webp_name
-      ? `<video src="${previewUrl}" autoplay loop muted playsinline></video>`
-      : `<img src="${previewUrl}" alt="" loading="lazy" />`;
-
-    const starHtml = s.wa_synced
-      ? `<span class="star-badge" title="${s.wa_favorited ? "Added to WhatsApp Favorites" : "Sent to WhatsApp"}">★</span>`
-      : "";
-
-    let rightHtml = `<span>${fmtBytes(s.raw_bytes)}</span>`;
-    if (s.status === "done") {
-      rightHtml = `<a class="size-link" href="/api/media/webp/${encodeURIComponent(s.whatsapp_webp_name)}" download="${s.whatsapp_webp_name}">${fmtBytes(s.whatsapp_webp_bytes)} ✓</a>`;
-    } else if (s.status === "converting") {
-      rightHtml = `<span>...</span>`;
-    } else if (s.status === "error") {
-      rightHtml = `<span class="size-err" title="${s.error || ""}">Error</span>`;
+    const card = createOrUpdateCard(s);
+    if (show) {
+      visibleIds.add(s.id);
+      card.classList.remove("hidden");
+      if (!card.parentElement) {
+        els.stickerGrid.appendChild(card);
+      }
+    } else {
+      card.classList.add("hidden");
     }
-
-    card.innerHTML = `
-      <div class="card-preview">
-        ${starHtml}
-        <button class="card-del" title="Remove">×</button>
-        ${mediaHtml}
-      </div>
-      <div class="card-foot">
-        <span class="tag ${s.is_animated ? "anim" : ""}">${s.is_animated ? "Animated" : "Static"}</span>
-        ${rightHtml}
-      </div>
-    `;
-    card.querySelector(".card-del").addEventListener("click", () => deleteSticker(s.id));
-    els.stickerGrid.appendChild(card);
   }
 }
 
 async function deleteSticker(id) {
-  await fetch(`/api/stickers/${encodeURIComponent(id)}`, { method: "DELETE" });
-  state.stickers.delete(id);
-  render();
+  try {
+    await apiRequest(`/api/stickers/${encodeURIComponent(id)}`, { method: "DELETE" });
+    state.stickers.delete(id);
+    render();
+  } catch (e) {
+    toast(e.message, "err");
+  }
 }
 
 async function uploadFiles(fileList) {
   if (!fileList || !fileList.length) return;
   const fd = new FormData();
   for (const f of fileList) fd.append("files", f);
-  const res = await fetch("/api/upload", { method: "POST", body: fd });
-  const data = await res.json();
-  if (data.ok) {
+  try {
+    const data = await apiRequest("/api/upload", { method: "POST", body: fd });
     toast(`Added ${data.added} sticker(s)`);
     for (const s of data.stickers || []) state.stickers.set(s.id, s);
     render();
+  } catch (e) {
+    toast(e.message, "err");
   }
 }
 
 async function startAutoScroll(mode) {
   try {
-    const res = await fetch("/api/tiktok/autoscroll/start", {
+    await apiRequest("/api/tiktok/autoscroll/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mode }),
     });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.detail || "Could not start auto-scroll");
-    }
     setAutoScrollState(true, mode === "all_chats" ? "Scanning all chats..." : "Scrolling chat...");
   } catch (e) {
     toast(e.message, "err");
   }
 }
 
+// Event listeners
 els.btnLaunch.addEventListener("click", async () => {
   els.btnLaunch.disabled = true;
   try {
-    const res = await fetch("/api/tiktok/launch", { method: "POST" });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.detail || "Launch failed");
-    }
+    await apiRequest("/api/tiktok/launch", { method: "POST" });
     setBrowserState(true);
     toast("TikTok opened. Open a chat and click Auto-Scroll Chat.");
   } catch (e) {
@@ -268,22 +410,28 @@ els.btnLaunch.addEventListener("click", async () => {
 els.btnAutoChat.addEventListener("click", () => startAutoScroll("chat"));
 els.btnAutoAll.addEventListener("click", () => startAutoScroll("all_chats"));
 els.btnStopScroll.addEventListener("click", async () => {
-  await fetch("/api/tiktok/autoscroll/stop", { method: "POST" });
-  setAutoScrollState(false);
+  try {
+    await apiRequest("/api/tiktok/autoscroll/stop", { method: "POST" });
+    setAutoScrollState(false);
+  } catch (e) {
+    toast(e.message, "err");
+  }
 });
 els.btnClose.addEventListener("click", async () => {
-  await fetch("/api/tiktok/close", { method: "POST" });
-  setBrowserState(false);
+  try {
+    await apiRequest("/api/tiktok/close", { method: "POST" });
+    setBrowserState(false);
+  } catch (e) {
+    toast(e.message, "err");
+  }
 });
 
 els.btnWaLaunch.addEventListener("click", async () => {
   els.btnWaLaunch.disabled = true;
   try {
-    const res = await fetch("/api/whatsapp/launch", { method: "POST" });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Could not open WhatsApp Web");
+    const data = await apiRequest("/api/whatsapp/launch", { method: "POST" });
     setWaState(data);
-    toast(data.authenticated ? "WhatsApp Web ready!" : "WhatsApp Web opened. Scan the QR code to link.");
+    toast(data.authenticated ? "WhatsApp Web ready." : "WhatsApp Web opened. Scan the QR code to link.");
   } catch (e) {
     toast(e.message, "err");
   } finally {
@@ -292,8 +440,12 @@ els.btnWaLaunch.addEventListener("click", async () => {
 });
 
 els.btnWaClose.addEventListener("click", async () => {
-  const res = await fetch("/api/whatsapp/close", { method: "POST" });
-  setWaState(await res.json());
+  try {
+    const data = await apiRequest("/api/whatsapp/close", { method: "POST" });
+    setWaState(data);
+  } catch (e) {
+    toast(e.message, "err");
+  }
 });
 
 els.btnWaSync.addEventListener("click", async () => {
@@ -304,17 +456,15 @@ els.btnWaSync.addEventListener("click", async () => {
   els.btnWaSync.disabled = true;
 
   try {
-    const res = await fetch("/api/whatsapp/sync", {
+    const data = await apiRequest("/api/whatsapp/sync", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ force_resync: false }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "WhatsApp sync failed");
     setWaState(data);
     if (data.queued === 0) {
       els.progressWrap.classList.add("hidden");
-      toast("All stickers are already synced to WhatsApp Favorites!");
+      toast("All stickers are already synced to WhatsApp Favorites.");
     } else {
       els.progressText.textContent = `Syncing 0 / ${data.queued} to WhatsApp Favorites...`;
     }
@@ -322,14 +472,76 @@ els.btnWaSync.addEventListener("click", async () => {
     els.progressWrap.classList.add("hidden");
     toast(e.message, "err");
   } finally {
-    syncButtons();
+    updateWorkflowUI();
   }
 });
 
 els.btnWaStop.addEventListener("click", async () => {
-  const res = await fetch("/api/whatsapp/sync/stop", { method: "POST" });
-  setWaState(await res.json());
-  toast("WhatsApp sync stopped");
+  try {
+    const data = await apiRequest("/api/whatsapp/sync/stop", { method: "POST" });
+    setWaState(data);
+    toast("WhatsApp sync stopped.");
+  } catch (e) {
+    toast(e.message, "err");
+  }
+});
+
+els.btnConvert.addEventListener("click", async () => {
+  state.converting = true;
+  els.progressWrap.classList.remove("hidden");
+  els.progressFill.style.width = "0%";
+  els.progressPct.textContent = "0%";
+  els.progressText.textContent = "Converting...";
+  updateWorkflowUI();
+
+  try {
+    const data = await apiRequest("/api/convert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    state.packs = data.packs || [];
+    toast(`Saved ${data.converted} sticker(s) and ${state.packs.length} pack(s) to Downloads.`);
+  } catch (e) {
+    toast(e.message, "err");
+  } finally {
+    state.converting = false;
+    render();
+  }
+});
+
+// Two-click Clear confirmation (no jarring browser dialog)
+function resetClearButton() {
+  if (clearConfirmTimer) {
+    clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = null;
+  }
+  els.btnClear.dataset.confirm = "";
+  els.btnClear.textContent = "Clear All";
+  els.btnClear.classList.remove("btn-danger");
+  els.btnClear.classList.add("btn-ghost");
+}
+
+els.btnClear.addEventListener("click", async () => {
+  if (els.btnClear.dataset.confirm !== "yes") {
+    els.btnClear.dataset.confirm = "yes";
+    els.btnClear.textContent = "Confirm Clear?";
+    els.btnClear.classList.remove("btn-ghost");
+    els.btnClear.classList.add("btn-danger");
+    clearConfirmTimer = setTimeout(resetClearButton, 3000);
+    return;
+  }
+  resetClearButton();
+  try {
+    await apiRequest("/api/stickers/clear", { method: "POST" });
+    state.stickers.clear();
+    state.packs = [];
+    els.progressWrap.classList.add("hidden");
+    render();
+    toast("Cleared all stickers.");
+  } catch (e) {
+    toast(e.message, "err");
+  }
 });
 
 els.btnUpload.addEventListener("click", () => els.fileInput.click());
@@ -366,42 +578,12 @@ els.filterTabs.addEventListener("click", (e) => {
   render();
 });
 
-els.btnConvert.addEventListener("click", async () => {
-  state.converting = true;
-  els.progressWrap.classList.remove("hidden");
-  els.progressFill.style.width = "0%";
-  els.progressPct.textContent = "0%";
-  els.progressText.textContent = "Converting...";
-  render();
-
-  try {
-    const res = await fetch("/api/convert", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    const data = await res.json();
-    state.packs = data.packs || [];
-    toast(`Saved ${data.converted} sticker(s) and ${state.packs.length} pack(s) to Downloads`);
-  } catch (e) {
-    toast("Conversion failed", "err");
-  } finally {
-    state.converting = false;
-    render();
-  }
-});
-
-els.btnClear.addEventListener("click", async () => {
-  await fetch("/api/stickers/clear", { method: "POST" });
-  state.stickers.clear();
-  state.packs = [];
-  els.progressWrap.classList.add("hidden");
-  render();
-});
-
 els.btnOpenFolder.addEventListener("click", async () => {
-  const res = await fetch("/api/open-folder", { method: "POST" });
-  if (!res.ok) toast("Could not open folder", "err");
+  try {
+    await apiRequest("/api/open-folder", { method: "POST" });
+  } catch (e) {
+    toast(e.message, "err");
+  }
 });
 
 els.btnHowTo.addEventListener("click", () => els.howToModal.classList.remove("hidden"));
@@ -461,7 +643,7 @@ function connectSSE() {
         els.progressFill.style.width = `${pct}%`;
         els.progressPct.textContent = `${pct}%`;
         if (running) {
-          els.progressText.textContent = `Syncing to WhatsApp Favorites: ${current} / ${total} (${favorited} favorited)`;
+          els.progressText.textContent = `Syncing to Favorites: ${current} / ${total} (${favorited} favorited)`;
           scheduleRender();
         } else {
           const prefix = stopped ? "Sync stopped" : "Done";
@@ -479,16 +661,18 @@ function connectSSE() {
 }
 
 async function init() {
-  const [infoRes, listRes] = await Promise.all([fetch("/api/info"), fetch("/api/stickers")]);
-  const info = await infoRes.json();
-  const list = await listRes.json();
-  els.outputPath.textContent = info.output_dir;
-  state.packs = list.packs || info.packs || [];
-  setBrowserState(!!info.browser_running);
-  setAutoScrollState(!!info.autoscrolling);
-  setWaState(info.whatsapp || list.whatsapp);
-  for (const s of list.stickers || []) state.stickers.set(s.id, s);
-  render();
+  try {
+    const [info, list] = await Promise.all([apiRequest("/api/info"), apiRequest("/api/stickers")]);
+    els.outputPath.textContent = info.output_dir;
+    state.packs = list.packs || info.packs || [];
+    setBrowserState(!!info.browser_running);
+    setAutoScrollState(!!info.autoscrolling);
+    setWaState(info.whatsapp || list.whatsapp);
+    for (const s of list.stickers || []) state.stickers.set(s.id, s);
+    render();
+  } catch (e) {
+    toast("Failed to connect to local backend", "err");
+  }
   connectSSE();
 }
 
